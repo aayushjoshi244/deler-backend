@@ -2,7 +2,7 @@ import { Router } from "express";
 import {
     getVendorOrders,
     acceptVendorOrder,
-} from "../controllers/adminOrders.controller.js"
+} from "../controllers/vendor.controller.js"
 
 export const vendorRouter = Router();
 
