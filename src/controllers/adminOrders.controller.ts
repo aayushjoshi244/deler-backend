@@ -305,7 +305,7 @@ export async function getVendorOrders(req: Request, res: Response) {
         .doc(user.id)
         .collection("orders")
         .where("vendorUid", "==", vendorUid)
-        .where("status", "==", "PLACED")
+        .where("status", "in", ["PLACED", "PROCESSING"]) // ✅ FIXED
         .get();
 
       ordersSnap.forEach((doc) => {
