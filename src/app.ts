@@ -6,6 +6,7 @@ import { authRouter } from "./routes/auth.routes.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { adminOrdersRouter } from "./routes/adminOrders.routes.js";
 import { ordersRouter } from "./routes/orders.routes.js";
+import { vendorRouter } from "./routes/vendor.routes.js";
 
 export const app = express();
 
@@ -29,4 +30,5 @@ app.use("/health", healthRouter);
 app.use("/auth", authRouter);
 app.use("/admin/orders", adminOrdersRouter);
 app.use("/orders", ordersRouter)
+app.use("/vendor", vendorRouter)
 app.use(errorHandler);
