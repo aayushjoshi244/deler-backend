@@ -100,3 +100,38 @@ export async function createOrder(req: Request, res: Response) {
     });
   }
 }
+
+export async function getUserOrders(req: Request, res: Response) {
+  try {
+    const { buyerUid } = req.query;
+
+    if (!buyerUid) {
+      return res.status(400).json({
+        ok: false,
+        message: "buyerUid required",
+      });
+    }
+
+    const snapshot = await adminDb
+      .collection("users")
+      .doc(buyerUid as string)
+      .collection("orders")
+      .get();
+
+    const orders = snapshot.docs.map((doc) => ({
+      id: doc.id,
+      ...doc.data(),
+    }));
+
+    return res.json({
+      ok: true,
+      data: orders,
+    });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({
+      ok: false,
+      message: "Failed to fetch orders",
+    });
+  }
+}
