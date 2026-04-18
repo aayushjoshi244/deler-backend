@@ -103,24 +103,44 @@ export async function createOrder(req: Request, res: Response) {
 
 export async function getUserOrders(req: Request, res: Response) {
   try {
-    const { buyerUid } = req.query;
+    // 1. Validate query param
+    const buyerUidRaw = req.query.buyerUid;
 
-    if (!buyerUid) {
+    if (typeof buyerUidRaw !== "string" || buyerUidRaw.trim().length === 0) {
       return res.status(400).json({
         ok: false,
-        message: "buyerUid required",
+        message: "buyerUid query param is required and must be a non-empty string",
       });
     }
 
+    const buyerUid = buyerUidRaw.trim();
+
+    // 2. Optional limit (default 50, max 200)
+    const limitRaw = req.query.limit;
+    let limit = 50;
+
+    if (typeof limitRaw === "string") {
+      const parsed = parseInt(limitRaw, 10);
+      if (!Number.isNaN(parsed) && parsed > 0) {
+        limit = Math.min(parsed, 200);
+      }
+    }
+
+    // 3. Fetch orders sorted by newest first
     const snapshot = await adminDb
       .collection("users")
-      .doc(buyerUid as string)
+      .doc(buyerUid)
       .collection("orders")
+      .orderBy("createdAt", "desc")
+      .limit(limit)
       .get();
 
+    // 4. Map Firestore docs → clean JSON
+    //    We spread doc.data() FIRST, then set `id = doc.id` last
+    //    so `id` always wins even if the doc has a conflicting field.
     const orders = snapshot.docs.map((doc) => ({
-      id: doc.id,
       ...doc.data(),
+      id: doc.id,
     }));
 
     return res.json({
@@ -128,7 +148,7 @@ export async function getUserOrders(req: Request, res: Response) {
       data: orders,
     });
   } catch (err) {
-    console.error(err);
+    console.error("getUserOrders failed:", err);
     return res.status(500).json({
       ok: false,
       message: "Failed to fetch orders",
