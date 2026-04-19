@@ -1,84 +1,63 @@
 import type { NextFunction, Request, Response } from "express";
-import { adminDb } from "../lib/firebaseAdmin.js";
-import { verifySupabaseAccessToken } from "../lib/auth.js";
-import type { AppRole } from "../types/auth.js";
-
-type AppUserDoc = {
-  role: AppRole;
-  userId?: string;
-  vendorUid?: string;
-  deliveryUid?: string;
-  adminUid?: string;
-  isActive?: boolean;
-};
-
-function getBearerToken(req: Request): string | null {
-  const authHeader = req.headers.authorization;
-  if (!authHeader) return null;
-
-  const [scheme, token] = authHeader.split(" ");
-  if (scheme !== "Bearer" || !token) return null;
-
-  return token;
-}
+import { adminAuth, adminDb } from "../lib/firebaseAdmin.js";
 
 export async function requireAuth(
   req: Request,
   res: Response,
   next: NextFunction
 ) {
-  try {
-    const token = getBearerToken(req);
-
-    if (!token) {
-      return res.status(401).json({
-        ok: false,
-        message: "Missing bearer token"
-      });
-    }
-
-    const verified = await verifySupabaseAccessToken(token);
-
-    const appUserRef = adminDb.collection("appUsers").doc(verified.sub);
-    const appUserSnap = await appUserRef.get();
-
-    if (!appUserSnap.exists) {
-      return res.status(403).json({
-        ok: false,
-        message: "App user mapping not found"
-      });
-    }
-
-    const appUser = appUserSnap.data() as AppUserDoc;
-
-    if (!appUser.isActive) {
-      return res.status(403).json({
-        ok: false,
-        message: "User is inactive"
-      });
-    }
-
-    req.user = {
-      authUid: verified.sub,
-      email: verified.email,
-      role: appUser.role,
-      appUser: {
-        role: appUser.role,
-        userId: appUser.userId,
-        vendorUid: appUser.vendorUid,
-        deliveryUid: appUser.deliveryUid,
-        adminUid: appUser.adminUid,
-        isActive: Boolean(appUser.isActive)
-      }
-    };
-
-    return next();
-  } catch (error) {
-    console.error("Auth verification failed:", error);
-
+  const authHeader = req.headers.authorization;
+  if (!authHeader?.startsWith("Bearer ")) {
     return res.status(401).json({
       ok: false,
-      message: "Invalid or expired token"
+      message: "Missing or invalid Authorization header",
+    });
+  }
+
+  const token = authHeader.split(" ")[1];
+  if (!token) {
+    return res.status(401).json({
+      ok: false,
+      message: "Missing or invalid Authorization header",
+    });
+  }
+
+  try {
+    // Verify Firebase ID token
+    const decodedToken = await adminAuth.verifyIdToken(token);
+    const uid = decodedToken.uid;
+
+    // Ensure user document exists in Firestore (create if missing)
+    const userRef = adminDb.collection("users").doc(uid);
+    const userSnap = await userRef.get();
+    if (!userSnap.exists) {
+      // First time user – create profile from Firebase Auth data
+      const userRecord = await adminAuth.getUser(uid);
+      await userRef.set({
+        uid,
+        email: userRecord.email || "",
+        name: userRecord.displayName || "",
+        phone: userRecord.phoneNumber || "",
+        photoUrl: userRecord.photoURL || "",
+        role: "buyer", // default role
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+    }
+
+    // Attach user info to request
+    (req as any).user = {
+      uid: decodedToken.uid,
+      email: decodedToken.email,
+      role: "buyer", // you can later fetch role from user document if needed
+    };
+
+    next();
+  } catch (error) {
+    console.error("Token verification failed:", error);
+    return res.status(401).json({
+      ok: false,
+      message: "Invalid or expired token",
     });
   }
 }

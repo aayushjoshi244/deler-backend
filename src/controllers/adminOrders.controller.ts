@@ -2,6 +2,7 @@ import type { Request, Response } from "express";
 import { z } from "zod";
 import { adminDb } from "../lib/firebaseAdmin.js";
 import type { OrderDoc } from "../types/order.js";
+import { sendOrderStatusNotification } from "../services/notificationService.js";
 
 function normalizeTimestamp(value: unknown): number {
   if (
@@ -266,6 +267,19 @@ export async function assignDeliveryBoy(req: Request, res: Response) {
       status: "ASSIGNED",
       updatedAt: Date.now(),
     });
+
+    // ✅ Send push notification to buyer (safely)
+    if (orderData.buyerUid) {
+      await sendOrderStatusNotification(
+        orderData.buyerUid,
+        orderId,
+        "ASSIGNED",
+      );
+    } else {
+      console.warn(
+        `Order ${orderId} has no buyerUid, cannot send notification`,
+      );
+    }
 
     return res.json({
       ok: true,

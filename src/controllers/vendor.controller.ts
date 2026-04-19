@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 import { adminDb } from "../lib/firebaseAdmin.js";
+import { sendOrderStatusNotification } from "../services/notificationService.js";
 
 export async function getVendorOrders(req: Request, res: Response) {
   try {
@@ -49,7 +50,9 @@ export async function getVendorOrders(req: Request, res: Response) {
 export async function acceptVendorOrder(req: Request, res: Response) {
   try {
     const { orderId } = req.params;
-
+    if (!orderId || typeof orderId !== "string") {
+      return res.status(400).json({ ok: false, message: "Invalid orderId" });
+    }
     const snapshot = await adminDb
       .collectionGroup("orders")
       .where("orderId", "==", orderId)
@@ -77,6 +80,12 @@ export async function acceptVendorOrder(req: Request, res: Response) {
       status: "PROCESSING",
       updatedAt: Date.now(),
     });
+
+    await sendOrderStatusNotification(
+      orderDoc.data().buyerUid,
+      orderId,
+      "PROCESSING",
+    );
 
     return res.json({
       ok: true,

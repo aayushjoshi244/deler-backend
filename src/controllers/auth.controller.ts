@@ -16,11 +16,15 @@ export async function getMe(req: Request, res: Response) {
 }
 
 export async function registerFcmToken(req: Request, res: Response) {
+  console.log("🔥 /auth/fcm-token called with body:", req.body);
   const { token } = req.body;
-  if (!token)
+  if (!token) {
+    console.log("❌ Missing token");
     return res.status(400).json({ ok: false, message: "Missing token" });
+  }
 
   const uid = (req.user as any).uid; // from requireAuth middleware
+  console.log(`✅ Token for user ${uid}: ${token}`);
   const tokenRef = adminDb
     .collection("users")
     .doc(uid)
