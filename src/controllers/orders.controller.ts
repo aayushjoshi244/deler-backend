@@ -22,7 +22,8 @@ const createOrderSchema = z.object({
       name: z.string(),
       qty: z.number(),
       unitPrice: z.number(),
-    })
+      image: z.string().optional(), // ✅ ADD THIS LINE
+    }),
   ),
 
   total: z.number(),
@@ -109,7 +110,8 @@ export async function getUserOrders(req: Request, res: Response) {
     if (typeof buyerUidRaw !== "string" || buyerUidRaw.trim().length === 0) {
       return res.status(400).json({
         ok: false,
-        message: "buyerUid query param is required and must be a non-empty string",
+        message:
+          "buyerUid query param is required and must be a non-empty string",
       });
     }
 
