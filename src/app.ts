@@ -8,6 +8,7 @@ import { adminOrdersRouter } from "./routes/adminOrders.routes.js";
 import { ordersRouter } from "./routes/orders.routes.js";
 import { vendorRouter } from "./routes/vendor.routes.js";
 import { deliveryRouter } from "./routes/delivery.routes.js";
+import { userRouter } from "./routes/user.routes.js";
 
 export const app = express();
 
@@ -42,4 +43,5 @@ app.use("/admin/orders", adminOrdersRouter);
 app.use("/orders", ordersRouter);
 app.use("/vendor", vendorRouter);
 app.use("/delivery", deliveryRouter);
+app.use("/user", userRouter);
 app.use(errorHandler);
