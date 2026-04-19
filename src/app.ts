@@ -1,5 +1,5 @@
 import cors from "cors";
-import express from "express";
+import express, { Request, Response, NextFunction } from "express"; // ✅ added Request, Response, NextFunction
 import { env } from "./config/env.js";
 import { healthRouter } from "./routes/health.routes.js";
 import { authRouter } from "./routes/auth.routes.js";
@@ -20,6 +20,15 @@ app.use(
 
 app.use(express.json({ limit: "2mb" }));
 
+// ✅ Error-handling middleware for malformed JSON
+app.use((err: any, req: Request, res: Response, next: NextFunction) => {
+  if (err instanceof SyntaxError && 'body' in err && (err as any).status === 400) {
+    console.error("Malformed JSON:", err.body);
+    return res.status(400).json({ ok: false, message: "Invalid JSON payload" });
+  }
+  next(err);
+});
+
 app.get("/", (_req, res) => {
   res.json({
     ok: true,
@@ -30,7 +39,7 @@ app.get("/", (_req, res) => {
 app.use("/health", healthRouter);
 app.use("/auth", authRouter);
 app.use("/admin/orders", adminOrdersRouter);
-app.use("/orders", ordersRouter)
-app.use("/vendor", vendorRouter)
-app.use("/delivery", deliveryRouter)
+app.use("/orders", ordersRouter);
+app.use("/vendor", vendorRouter);
+app.use("/delivery", deliveryRouter);
 app.use(errorHandler);

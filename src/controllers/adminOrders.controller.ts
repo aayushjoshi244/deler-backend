@@ -200,6 +200,7 @@ export async function updateAdminOrderStatus(req: Request, res: Response) {
 
 export async function assignDeliveryBoy(req: Request, res: Response) {
   try {
+    console.log("📦 assignDeliveryBoy called", { params: req.params, body: req.body });
     const paramsSchema = z.object({
       orderId: z.string().min(1),
     });
@@ -251,6 +252,7 @@ export async function assignDeliveryBoy(req: Request, res: Response) {
     }
     const orderRef = orderDoc.ref;
     const orderData = orderDoc.data() as OrderDoc;
+    console.log("Order data:", { id: orderId, status: orderData.status, buyerUid: orderData.buyerUid });
 
     // 🔹 Validate status
     if (!["PROCESSING", "ASSIGNED"].includes(orderData.status as string)) {
@@ -268,6 +270,7 @@ export async function assignDeliveryBoy(req: Request, res: Response) {
       updatedAt: Date.now(),
     });
 
+    console.log("Order updated, sending notification...");
     // ✅ Send push notification to buyer (safely)
     if (orderData.buyerUid) {
       await sendOrderStatusNotification(
