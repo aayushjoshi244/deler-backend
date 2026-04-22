@@ -23,14 +23,16 @@ export async function getAddresses(req: Request, res: Response) {
       .doc(uid)
       .collection("addresses")
       .get();
-    const addresses = snapshot.docs.map(doc => ({
-      addressId: doc.id,
+    const addresses = snapshot.docs.map((doc) => ({
       ...doc.data(),
+      addressId: doc.id, // ✅ document ID takes precedence
     }));
     return res.json({ ok: true, data: addresses });
   } catch (error) {
     console.error("Get addresses error:", error);
-    return res.status(500).json({ ok: false, message: "Failed to get addresses" });
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to get addresses" });
   }
 }
 
@@ -40,7 +42,9 @@ export async function addAddress(req: Request, res: Response) {
     const uid = (req.user as any).uid;
     const parsed = addressSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ ok: false, message: "Invalid address data" });
+      return res
+        .status(400)
+        .json({ ok: false, message: "Invalid address data" });
     }
     const addressData = parsed.data;
     const addrRef = adminDb
@@ -60,7 +64,9 @@ export async function addAddress(req: Request, res: Response) {
     });
   } catch (error) {
     console.error("Add address error:", error);
-    return res.status(500).json({ ok: false, message: "Failed to add address" });
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to add address" });
   }
 }
 
@@ -71,13 +77,15 @@ export async function updateAddress(req: Request, res: Response) {
     const uid = (req.user as any).uid;
     const { addressId } = req.params;
     // ✅ Validate addressId is a string
-    if (!addressId || typeof addressId !== 'string') {
+    if (!addressId || typeof addressId !== "string") {
       return res.status(400).json({ ok: false, message: "Invalid addressId" });
     }
 
     const parsed = addressSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ ok: false, message: "Invalid address data" });
+      return res
+        .status(400)
+        .json({ ok: false, message: "Invalid address data" });
     }
     const addressData = parsed.data;
 
@@ -94,7 +102,9 @@ export async function updateAddress(req: Request, res: Response) {
     return res.json({ ok: true, message: "Address updated" });
   } catch (error) {
     console.error("Update address error:", error);
-    return res.status(500).json({ ok: false, message: "Failed to update address" });
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to update address" });
   }
 }
 
@@ -104,7 +114,7 @@ export async function deleteAddress(req: Request, res: Response) {
     const uid = (req.user as any).uid;
     const { addressId } = req.params;
     // ✅ Validate addressId is a string
-    if (!addressId || typeof addressId !== 'string') {
+    if (!addressId || typeof addressId !== "string") {
       return res.status(400).json({ ok: false, message: "Invalid addressId" });
     }
 
@@ -118,7 +128,9 @@ export async function deleteAddress(req: Request, res: Response) {
     return res.json({ ok: true, message: "Address deleted" });
   } catch (error) {
     console.error("Delete address error:", error);
-    return res.status(500).json({ ok: false, message: "Failed to delete address" });
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to delete address" });
   }
 }
 
@@ -129,21 +141,25 @@ export async function setSelectedAddress(req: Request, res: Response) {
     const uid = (req.user as any).uid;
     const { addressId } = req.body;
     // ✅ Validate addressId is a non‑empty string
-    if (!addressId || typeof addressId !== 'string') {
-      return res.status(400).json({ ok: false, message: "addressId required and must be a string" });
+    if (!addressId || typeof addressId !== "string") {
+      return res
+        .status(400)
+        .json({
+          ok: false,
+          message: "addressId required and must be a string",
+        });
     }
 
-    await adminDb
-      .collection("users")
-      .doc(uid)
-      .update({
-        "profile.selectedAddressId": addressId,
-        updatedAt: Date.now(),
-      });
+    await adminDb.collection("users").doc(uid).update({
+      "profile.selectedAddressId": addressId,
+      updatedAt: Date.now(),
+    });
 
     return res.json({ ok: true, message: "Selected address updated" });
   } catch (error) {
     console.error("Set selected address error:", error);
-    return res.status(500).json({ ok: false, message: "Failed to set selected address" });
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to set selected address" });
   }
 }
