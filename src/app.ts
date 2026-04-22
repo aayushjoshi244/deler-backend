@@ -10,6 +10,7 @@ import { vendorRouter } from "./routes/vendor.routes.js";
 import { deliveryRouter } from "./routes/delivery.routes.js";
 import { userRouter } from "./routes/user.routes.js";
 import { addressRouter } from "./routes/address.routes.js";
+import { bannerRouter } from "./routes/banner.routes.js";
 
 export const app = express();
 
@@ -46,4 +47,5 @@ app.use("/vendor", vendorRouter);
 app.use("/delivery", deliveryRouter);
 app.use("/user", userRouter);
 app.use("/addresses", addressRouter);
+app.use("/banners", bannerRouter);
 app.use(errorHandler);

@@ -23,13 +23,19 @@ export async function registerFcmToken(req: Request, res: Response) {
     return res.status(400).json({ ok: false, message: "Missing token" });
   }
 
-  const uid = (req.user as any).uid; // from requireAuth middleware
+  const uid = (req.user as any).uid;
   console.log(`✅ Token for user ${uid}: ${token}`);
   const tokenRef = adminDb
     .collection("users")
     .doc(uid)
     .collection("fcmTokens")
     .doc(token);
-  await tokenRef.set({ token, createdAt: Date.now() });
-  return res.json({ ok: true });
+  try {
+    await tokenRef.set({ token, createdAt: Date.now() });
+    console.log(`✅ Token saved to Firestore for user ${uid}`);
+    return res.json({ ok: true });
+  } catch (err) {
+    console.error(`❌ Failed to save token for user ${uid}:`, err);
+    return res.status(500).json({ ok: false, message: "Failed to save token" });
+  }
 }

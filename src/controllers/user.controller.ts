@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { adminDb, adminAuth } from "../lib/firebaseAdmin.js";
-import { deleteImage, extractPublicIdFromUrl } from '../services/cloudinaryService.js';
+import { uploadImage, deleteImage, extractPublicIdFromUrl } from "../services/cloudinaryService.js";
+import fs from "fs";
 
 // DELETE /user/profile/photo
 export async function deleteProfilePhoto(req: Request, res: Response) {
@@ -75,6 +76,7 @@ export async function getUserProfile(req: Request, res: Response) {
         name: profile.name || "",
         phone: profile.phone || "",
         photoUrl: profile.photoUrl || "",
+        selectedAddressId: profile.selectedAddressId || null, 
       },
     });
   } catch (error) {
@@ -103,19 +105,48 @@ export async function updateUserProfile(req: Request, res: Response) {
   }
 }
 
-// Update profile photo
-export async function updateProfilePhoto(req: Request, res: Response) {
+// POST /user/profile/photo (upload new photo, delete old one)
+export async function uploadProfilePhoto(req: Request, res: Response) {
   try {
     const uid = (req.user as any).uid;
-    const { photoUrl } = req.body;
-    if (!photoUrl) return res.status(400).json({ ok: false, message: "photoUrl required" });
+    if (!req.file) {
+      return res.status(400).json({ ok: false, message: "No file uploaded" });
+    }
+
+    // Fetch current user document to get the old photo URL
+    const userDoc = await adminDb.collection("users").doc(uid).get();
+    const oldPhotoUrl = userDoc.data()?.profile?.photoUrl;
+
+    // Delete the old image from Cloudinary if it exists
+    if (oldPhotoUrl && typeof oldPhotoUrl === "string") {
+      const publicId = extractPublicIdFromUrl(oldPhotoUrl);
+      if (publicId) {
+        await deleteImage(publicId);
+        console.log(`Deleted old profile photo for user ${uid}: ${publicId}`);
+      }
+    }
+
+    // Upload the new image
+    const publicId = `users/profile_photos/${uid}`;
+    const photoUrl = await uploadImage(req.file.path, publicId);
+
+    // Update Firestore
     await adminDb.collection("users").doc(uid).update({
       "profile.photoUrl": photoUrl,
       updatedAt: Date.now(),
     });
-    return res.json({ ok: true, message: "Photo updated" });
+
+    // Update Firebase Auth photoURL
+    await adminAuth.updateUser(uid, { photoURL: photoUrl });
+
+    // Delete the temporary uploaded file
+    fs.unlink(req.file.path, (err) => {
+      if (err) console.error("Failed to delete temp file:", err);
+    });
+
+    return res.json({ ok: true, photoUrl });
   } catch (error) {
-    console.error("Update photo error:", error);
-    return res.status(500).json({ ok: false, message: "Failed to update photo" });
+    console.error("Upload profile photo error:", error);
+    return res.status(500).json({ ok: false, message: "Upload failed" });
   }
 }

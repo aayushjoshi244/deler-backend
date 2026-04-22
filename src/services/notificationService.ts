@@ -5,6 +5,7 @@ export async function sendOrderStatusNotification(buyerUid: string, orderId: str
   try {
     const tokensSnapshot = await adminDb.collection("users").doc(buyerUid).collection("fcmTokens").get();
     const tokens = tokensSnapshot.docs.map(doc => doc.data().token);
+    console.log(`Found ${tokens.length} FCM tokens for user ${buyerUid}`);
     if (tokens.length === 0) {
       console.log(`No FCM tokens for user ${buyerUid}`);
       return;
@@ -24,8 +25,10 @@ export async function sendOrderStatusNotification(buyerUid: string, orderId: str
 
     const response = await getMessaging().sendEachForMulticast(message);
     console.log(`Sent notification to ${response.successCount} devices`);
+    if (response.failureCount > 0) {
+      console.error("Failed sends:", response.responses.filter(r => !r.success).map(r => r.error));
+    }
   } catch (error) {
     console.error("Failed to send FCM notification:", error);
-    // Do not throw – we don't want to break the API response
   }
 }
