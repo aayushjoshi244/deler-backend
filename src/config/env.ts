@@ -6,10 +6,6 @@ const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   CORS_ORIGIN: z.string().min(1),
 
-  SUPABASE_URL: z.string().url(),
-  SUPABASE_JWT_ISSUER: z.string().url(),
-  SUPABASE_JWT_AUDIENCE: z.string().min(1),
-
   FIREBASE_PROJECT_ID: z.string().min(1),
   FIREBASE_CLIENT_EMAIL: z.string().email(),
   FIREBASE_PRIVATE_KEY: z.string().min(1),
