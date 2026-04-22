@@ -1,5 +1,32 @@
 import { Request, Response } from "express";
 import { adminDb, adminAuth } from "../lib/firebaseAdmin.js";
+import { deleteImage, extractPublicIdFromUrl } from '../services/cloudinaryService.js';
+
+// DELETE /user/profile/photo
+export async function deleteProfilePhoto(req: Request, res: Response) {
+  try {
+    const uid = (req.user as any).uid;
+    const userDoc = await adminDb.collection("users").doc(uid).get();
+    const currentPhotoUrl = userDoc.data()?.profile?.photoUrl;
+
+    if (currentPhotoUrl) {
+      const publicId = extractPublicIdFromUrl(currentPhotoUrl);
+      if (publicId) {
+        await deleteImage(publicId);
+      }
+      // Remove photoUrl from Firestore
+      await adminDb.collection("users").doc(uid).update({
+        "profile.photoUrl": null,
+        updatedAt: Date.now(),
+      });
+    }
+
+    return res.json({ ok: true, message: "Profile photo deleted" });
+  } catch (error) {
+    console.error("Delete profile photo error:", error);
+    return res.status(500).json({ ok: false, message: "Failed to delete photo" });
+  }
+}
 
 // GET /user/profile
 export async function getUserProfile(req: Request, res: Response) {
