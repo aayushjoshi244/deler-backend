@@ -1,7 +1,12 @@
 import type { Request, Response } from "express";
 import { adminDb, adminAuth } from "../lib/firebaseAdmin.js";
 import { sendOrderStatusNotification } from "../services/notificationService.js";
+import multer from "multer";
+import { v2 as cloudinary } from "cloudinary";
+import fs from "fs";
 import { updateAddress } from "./address.controller.js";
+
+const upload = multer({ dest: "/tmp/uploads/" });
 
 export async function getVendorOrders(req: Request, res: Response) {
   try {
@@ -117,7 +122,9 @@ export async function updateVendorProfile(req: Request, res: Response) {
     return res.json({ ok: true });
   } catch (error) {
     console.error("Update vendor profile error:", error);
-    return res.status(500).json({ ok: false, message: "Failed to update profile" });
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to update profile" });
   }
 }
 
@@ -133,7 +140,9 @@ export async function getVendorProfile(req: Request, res: Response) {
     return res.json({ ok: true, data });
   } catch (error) {
     console.error("Get vendor profile error:", error);
-    return res.status(500).json({ ok: false, message: "Failed to get profile" });
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to get profile" });
   }
 }
 
@@ -147,25 +156,27 @@ export async function updateVendorBank(req: Request, res: Response) {
       "bank.bankName": bankName,
       "bank.accountNumber": accountNumber,
       "bank.ifsc": ifsc,
-      "bankCompleted": true,
+      bankCompleted: true,
       updatedAt: Date.now(),
     });
-    return res.json({ ok: true});
+    return res.json({ ok: true });
   } catch (error) {
     console.error("Update vendor bank error:", error);
-    return res.status(500).json({ ok: false, message: "Failed to update bank"});
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to update bank" });
   }
 }
 
 // PUT /vendor/gst
 export async function updateVendorGst(req: Request, res: Response) {
-  try{
+  try {
     const uid = (req.user as any).uid;
     const { gstin, legalName } = req.body;
     await adminDb.collection("vendors").doc(uid).update({
       "gst.gstin": gstin,
       "gst.legalName": legalName,
-      "gstCompleted": true,
+      gstCompleted: true,
       updatedAt: Date.now(),
     });
     return res.json({ ok: true });
@@ -184,12 +195,264 @@ export async function updateVendorStore(req: Request, res: Response) {
       "store.storeName": storeName,
       "store.category": category,
       "store.address": address,
-      "storeCompleted": true,
-      updatedAt: Date.now()
+      storeCompleted: true,
+      updatedAt: Date.now(),
     });
-    return res.json({ ok: true});
+    return res.json({ ok: true });
   } catch (error) {
     console.error("Update vendor store error:", error);
-    return res.status(500).json({ ok: false, message: "Failed to update store"})
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to update store" });
+  }
+}
+
+// GET /vendor/products
+export async function getVendorProducts(req: Request, res: Response) {
+  const uid = (req.user as any).uid;
+  const snapshot = await adminDb
+    .collection("vendorProductsFlat")
+    .where("ownerUid", "==", uid)
+    .orderBy("createdAt", "desc")
+    .get();
+
+  const products = snapshot.docs.map((doc) => {
+    const data = doc.data();
+    const description = data.description || {};
+    // Ensure brandIds and modelIds are arrays
+    const brandIds = Array.isArray(description.brandIds)
+      ? description.brandIds
+      : [];
+    const modelIds = Array.isArray(description.modelIds)
+      ? description.modelIds
+      : [];
+
+    return {
+      id: doc.id,
+      ...data,
+      description: {
+        ...description,
+        brandIds,
+        modelIds,
+      },
+    };
+  });
+
+  return res.json({ ok: true, data: products });
+}
+
+// POST /vendor/products
+export const uploadProductImages = upload.array("images", 6);
+export async function createProduct(req: Request, res: Response) {
+  try {
+    const uid = (req.user as any).uid;
+    const files = req.files as Express.Multer.File[];
+    const body = req.body;
+
+    // Helper to strip surrounding quotes
+    const strip = (val: any): string => {
+      if (typeof val !== 'string') return '';
+      return val.replace(/^"|"$/g, '');
+    };
+
+    // String fields
+    const productName = strip(body.productName);
+    const productTypeLabel = strip(body.productTypeLabel);
+    const productCategoryId = strip(body.productCategoryId);
+    const productCategoryLabel = strip(body.productCategoryLabel);
+    const manufacturer = strip(body.manufacturer);
+    const countryOfOrigin = strip(body.countryOfOrigin);
+
+    // Numeric fields (strip quotes then parse)
+    const toNum = (val: any, def = 0): number => {
+      if (val === undefined || val === null) return def;
+      const s = strip(val);
+      const n = parseFloat(s);
+      return isNaN(n) ? def : n;
+    };
+
+    const minOrderQty = toNum(body.minOrderQty, 0);
+    const mrp = toNum(body.mrp, 0);
+    const sellingPrice = toNum(body.sellingPrice, 0);
+    const gstPercent = toNum(body.gstPercent, 0);
+    const lengthCm = toNum(body.lengthCm, 0);
+    const widthCm = toNum(body.widthCm, 0);
+    const heightCm = toNum(body.heightCm, 0);
+    const weightGrams = toNum(body.weightGrams, 0);
+    const finalPrice = sellingPrice * (1 + gstPercent / 100);
+
+    // Arrays (brandIds, modelIds) – they come as JSON strings, possibly with outer quotes
+    let brandIdsArray: string[] = [];
+    let modelIdsArray: string[] = [];
+    try {
+      let rawBrands = strip(body.brandIds);
+      if (rawBrands) brandIdsArray = JSON.parse(rawBrands);
+    } catch (e) { console.warn("Failed to parse brandIds", e); }
+    try {
+      let rawModels = strip(body.modelIds);
+      if (rawModels) modelIdsArray = JSON.parse(rawModels);
+    } catch (e) { console.warn("Failed to parse modelIds", e); }
+
+    // Upload images
+    const imageUrls: string[] = [];
+    for (const file of files) {
+      const result = await cloudinary.uploader.upload(file.path, {
+        folder: `vendor_products/${uid}`,
+      });
+      imageUrls.push(result.secure_url);
+      fs.unlink(file.path, () => {});
+    }
+
+    // Get vendor phone ID
+    const vendorDoc = await adminDb.collection("vendors").doc(uid).get();
+    if (!vendorDoc.exists) {
+      return res.status(400).json({ ok: false, message: "Vendor profile not found" });
+    }
+    const vendorData = vendorDoc.data();
+    const vendorPhoneId = vendorData?.phoneId || vendorData?.vendor_phone || vendorData?.phone;
+    if (!vendorPhoneId) {
+      return res.status(400).json({ ok: false, message: "Vendor phone number missing" });
+    }
+
+    const docRef = adminDb.collection("vendorProductsFlat").doc();
+    const now = Date.now();
+
+    const productData = {
+      id: docRef.id,
+      ownerUid: uid,
+      vendorPhoneId,
+      status: "active",
+      approved: false,
+      productName,
+      productTypeLabel,
+      productCategoryId,
+      productCategory: productCategoryId,
+      productCategoryLabel,
+      createdAt: now,
+      updatedAt: now,
+      description: {
+        images: imageUrls,
+        brandIds: brandIdsArray,
+        modelIds: modelIdsArray,
+        manufacturer,
+        countryOfOrigin,
+        minOrderQty,
+      },
+      dimension: {
+        lengthCm,
+        widthCm,
+        heightCm,
+        weightGrams,
+      },
+      pricing: {
+        mrp,
+        sellingPrice,
+        gstPercent,
+        finalPrice,
+      },
+    };
+
+    await docRef.set(productData);
+    return res.json({ ok: true, productId: docRef.id });
+  } catch (error) {
+    console.error("Create product error:", error);
+    return res.status(500).json({ ok: false, message: "Failed to create product" });
+  }
+}
+
+// PUT /vendor/products/:productId
+export const uploadProductImagesUpdate = upload.array("images", 6);
+export async function updateProduct(req: Request, res: Response) {
+  try {
+    const { productId } = req.params;
+    if (!productId || typeof productId !== "string") {
+      return res.status(400).json({ ok: false, message: "Invalid productId" });
+    }
+    const uid = (req.user as any).uid;
+    const files = req.files as Express.Multer.File[];
+    const {
+      productName,
+      brandIds,
+      modelIds,
+      manufacturer,
+      minOrderQty,
+      mrp,
+      sellingPrice,
+      gstPercent,
+      lengthCm,
+      widthCm,
+      heightCm,
+      weightGrams,
+      countryOfOrigin,
+      keepRemoteImages,
+    } = req.body;
+
+    // Upload new images
+    let newImageUrls: string[] = [];
+    for (const file of files) {
+      const result = await cloudinary.uploader.upload(file.path, {
+        folder: `vendor_products/${uid}`,
+      });
+      newImageUrls.push(result.secure_url);
+      fs.unlink(file.path, () => {});
+    }
+
+    const keepRemote = JSON.parse(keepRemoteImages || "[]");
+    const finalImages = [...keepRemote, ...newImageUrls];
+    const brandIdsArray = JSON.parse(brandIds || "[]");
+    const modelIdsArray = JSON.parse(modelIds || "[]");
+
+    const updateData = {
+      productName: productName.trim(),
+      updatedAt: Date.now(),
+      description: {
+        images: finalImages,
+        brandIds: brandIdsArray,
+        modelIds: modelIdsArray,
+        manufacturer: manufacturer?.trim() || "",
+        countryOfOrigin: countryOfOrigin?.trim() || "",
+        minOrderQty: parseInt(minOrderQty),
+      },
+      dimension: {
+        lengthCm: parseFloat(lengthCm) || 0,
+        widthCm: parseFloat(widthCm) || 0,
+        heightCm: parseFloat(heightCm) || 0,
+        weightGrams: parseFloat(weightGrams) || 0,
+      },
+      pricing: {
+        mrp: parseFloat(mrp) || 0,
+        sellingPrice: parseFloat(sellingPrice) || 0,
+        gstPercent: parseFloat(gstPercent) || 0,
+        finalPrice:
+          parseFloat(sellingPrice) * (1 + parseFloat(gstPercent) / 100),
+      },
+    };
+    await adminDb
+      .collection("vendorProductsFlat")
+      .doc(productId)
+      .update(updateData);
+    return res.json({ ok: true });
+  } catch (error) {
+    console.error("Update product error:", error);
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to update product" });
+  }
+}
+
+// DELETE /vendor/products/:productId
+export async function deleteProduct(req: Request, res: Response) {
+  try {
+    const { productId } = req.params;
+    if (!productId || typeof productId !== "string") {
+      return res.status(400).json({ ok: false, message: "Invalid productId" });
+    }
+    await adminDb.collection("vendorProductsFlat").doc(productId).delete();
+    return res.json({ ok: true });
+  } catch (error) {
+    console.error("Delete product error:", error);
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to delete product" });
   }
 }
