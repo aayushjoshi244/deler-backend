@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { getVendorOrders, acceptVendorOrder, getVendorProfile, updateVendorProfile, updateVendorBank, updateVendorGst, updateVendorStore, getVendorProducts, createProduct, updateProduct, deleteProduct, uploadProductImages } from "../controllers/vendor.controller.js";
+import { getVendorOrders, acceptVendorOrder, getVendorProfile, updateVendorProfile, updateVendorBank, updateVendorGst, updateVendorStore, getVendorProducts, createProduct, updateProduct, deleteProduct, uploadProductImages, generateOrderOtp, verifyOrderOtp } from "../controllers/vendor.controller.js";
 import { requireAuth } from "../middleware/requireAuth.js";
 
 export const vendorRouter = Router();
@@ -15,3 +15,5 @@ vendorRouter.get("/products", requireAuth, getVendorProducts);
 vendorRouter.post("/products", requireAuth, uploadProductImages, createProduct);
 vendorRouter.put("/products/:productId", requireAuth, uploadProductImages, updateProduct);
 vendorRouter.delete("/products/:productId", requireAuth, deleteProduct);
+vendorRouter.post("/orders/:orderId/generate-otp", requireAuth, generateOrderOtp);
+vendorRouter.post("/orders/:orderId/verify-otp", requireAuth, verifyOrderOtp);

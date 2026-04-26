@@ -8,6 +8,10 @@ import { updateAddress } from "./address.controller.js";
 
 const upload = multer({ dest: "/tmp/uploads/" });
 
+function generateOtp(): string {
+  return Math.floor(100000 + Math.random() * 900000).toString();
+}
+
 export async function getVendorOrders(req: Request, res: Response) {
   try {
     const vendorUid = req.query.vendorUid as string;
@@ -454,5 +458,92 @@ export async function deleteProduct(req: Request, res: Response) {
     return res
       .status(500)
       .json({ ok: false, message: "Failed to delete product" });
+  }
+}
+
+// Vendor: generate OTP for an assigned order
+export async function generateOrderOtp(req: Request, res: Response) {
+  const { orderId } = req.params;
+  const vendorUid = (req.user as any).uid;
+  try {
+    const snapshot = await adminDb
+      .collectionGroup("orders")
+      .where("orderId", "==", orderId)
+      .get();
+    if (snapshot.empty) {
+      return res.status(404).json({ ok: false, message: "Order not found" });
+    }
+    const orderDoc = snapshot.docs[0];
+    // Add a safety check
+    if (!orderDoc) {
+      return res.status(404).json({ ok: false, message: "Order document not found" });
+    }
+    const orderData = orderDoc.data();
+    if (orderData.vendorUid !== vendorUid) {
+      return res.status(403).json({ ok: false, message: "Not your order" });
+    }
+    if (orderData.status !== "ASSIGNED") {
+      return res.status(400).json({ ok: false, message: "Order not ready for OTP" });
+    }
+    const otp = generateOtp();
+    const expiry = Date.now() + 10 * 60 * 1000; // 10 minutes
+    await orderDoc.ref.update({
+      otp,
+      otpExpiry: expiry,
+      status: "OTP_READY",
+      updatedAt: Date.now(),
+    });
+    return res.json({ ok: true, otp });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ ok: false, message: "Failed to generate OTP" });
+  }
+}
+
+// Vendor: verify OTP (hand over order to delivery boy)
+export async function verifyOrderOtp(req: Request, res: Response) {
+  const { orderId } = req.params;
+  const { otp } = req.body;
+  const vendorUid = (req.user as any).uid;
+  if (!otp || typeof otp !== "string") {
+    return res.status(400).json({ ok: false, message: "OTP required" });
+  }
+  try {
+    const snapshot = await adminDb
+      .collectionGroup("orders")
+      .where("orderId", "==", orderId)
+      .get();
+    if (snapshot.empty) {
+      return res.status(404).json({ ok: false, message: "Order not found" });
+    }
+    const orderDoc = snapshot.docs[0];
+    // Add a safety check
+    if (!orderDoc) {
+      return res.status(404).json({ ok: false, message: "Order document not found" });
+    }
+    const orderData = orderDoc.data();
+    if (orderData.vendorUid !== vendorUid) {
+      return res.status(403).json({ ok: false, message: "Not your order" });
+    }
+    if (orderData.status !== "OTP_READY") {
+      return res.status(400).json({ ok: false, message: "OTP not ready" });
+    }
+    if (orderData.otp !== otp) {
+      return res.status(400).json({ ok: false, message: "Invalid OTP" });
+    }
+    if (orderData.otpExpiry < Date.now()) {
+      return res.status(400).json({ ok: false, message: "OTP expired" });
+    }
+    await orderDoc.ref.update({
+      otp: null,
+      otpExpiry: null,
+      status: "OUT_FOR_DELIVERY",
+      vendorCompleted: true,
+      updatedAt: Date.now(),
+    });
+    return res.json({ ok: true, message: "OTP verified, order out for delivery" });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ ok: false, message: "Failed to verify OTP" });
   }
 }

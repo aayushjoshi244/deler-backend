@@ -61,31 +61,41 @@ export async function createOrder(req: Request, res: Response) {
       .collection("orders")
       .doc();
 
-    await orderRef.set({
-      orderId: orderRef.id, // ✅ CRITICAL
+    const now = Date.now();
 
+    // Order data common to both user-specific and global collections
+    const orderData = {
+      orderId: orderRef.id,
       buyerName: data.buyerName,
       buyerPhone: data.buyerPhone,
       buyerUid: data.buyerUid,
-
       vendorUid: data.vendorUid,
-
-      // ✅ ADD THIS
       vendorName: vendorData?.name || "",
       vendorAddress: vendorData?.address || {},
-
       address: data.address,
       items: data.items,
-
       total: data.total,
       subtotal: data.subtotal,
       tax: data.tax,
-
       status: "PLACED",
       paymentMethod: data.paymentMethod,
+      createdAt: now,
+      updatedAt: now,
+    };
 
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+    // 1. Write to user's subcollection (existing)
+    await orderRef.set(orderData);
+
+    // 2. Write to global orders collection (for delivery/vendor queries)
+    const globalOrderRef = adminDb.collection("orders").doc(orderRef.id);
+    await globalOrderRef.set({
+      ...orderData,
+      // Additional fields for delivery flow
+      deliveryBoyId: null,
+      otp: null,
+      otpExpiry: null,
+      vendorCompleted: false,
+      deliveryCompleted: false,
     });
 
     return res.json({
