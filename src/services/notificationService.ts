@@ -112,10 +112,10 @@ export async function sendDeliveryBoyNotification(
       .doc(deliveryBoyId)
       .collection("private")
       .doc("fcm")
+      .collection("tokens")
       .get();
 
-    const tokensData = tokensSnapshot.data();
-    const tokens = tokensData?.tokens ? Object.keys(tokensData.tokens) : [];
+    const tokens = tokensSnapshot.docs.map(doc => doc.id);
 
     if (tokens.length === 0) return;
 
@@ -134,6 +134,24 @@ export async function sendDeliveryBoyNotification(
         "Failed sends:",
         response.responses.filter((r) => !r.success).map((r) => r.error),
       );
+      // optional: clean up invalid tokens
+      for (let i = 0; i < response.responses.length; i++) {
+        const sendResponse = response.responses[i];
+        if (sendResponse && !sendResponse.success) {
+          const invalidToken = tokens[i];
+          if (invalidToken) {
+            await adminDb
+              .collection("deliveryBoys")
+              .doc(deliveryBoyId)
+              .collection("private")
+              .doc("fcm")
+              .collection("tokens")
+              .doc(invalidToken)
+              .delete();
+            console.log(`Removed invalid token: ${invalidToken}`);
+          }
+        }
+      }
     }
   } catch (error) {
     console.error("Failed to send delivery boy FCM notification:", error);
@@ -146,7 +164,7 @@ export async function sendToAllDeliveryBoys(
   data: Record<string, string> = {},
 ) {
   try {
-    // Get all delivery boy UIDs with active tokens
+    // Get all delivery boy UIDs
     const deliveryBoysSnapshot = await adminDb.collection("deliveryBoys").get();
     let allTokens: string[] = [];
     for (const doc of deliveryBoysSnapshot.docs) {
@@ -155,9 +173,9 @@ export async function sendToAllDeliveryBoys(
         .doc(doc.id)
         .collection("private")
         .doc("fcm")
+        .collection("tokens")
         .get();
-      const tokensData = tokensSnapshot.data();
-      const tokens = tokensData?.tokens ? Object.keys(tokensData.tokens) : [];
+      const tokens = tokensSnapshot.docs.map(tokenDoc => tokenDoc.id);
       allTokens.push(...tokens);
     }
     if (allTokens.length === 0) return;
@@ -172,6 +190,7 @@ export async function sendToAllDeliveryBoys(
       };
       const response = await getMessaging().sendEachForMulticast(message);
       console.log(`Sent broadcast to ${response.successCount} delivery boys`);
+      // optional: clean up invalid tokens from all delivery boys (more complex, maybe skip)
     }
   } catch (error) {
     console.error("Failed to broadcast to delivery boys:", error);
