@@ -1,6 +1,10 @@
 import type { Request, Response } from "express";
 import { adminDb, adminAuth } from "../lib/firebaseAdmin.js";
-import { sendOrderStatusNotification } from "../services/notificationService.js";
+import {
+  sendDeliveryBoyNotification,
+  sendOrderStatusNotification,
+  sendToAllDeliveryBoys,
+} from "../services/notificationService.js";
 import multer from "multer";
 import { v2 as cloudinary } from "cloudinary";
 import fs from "fs";
@@ -23,26 +27,17 @@ export async function getVendorOrders(req: Request, res: Response) {
       });
     }
 
-    const usersSnap = await adminDb.collection("users").get();
+    // ✅ Query the global orders collection (single read, no looping)
+    const snapshot = await adminDb
+      .collection("orders")
+      .where("vendorUid", "==", vendorUid)
+      .orderBy("createdAt", "desc")
+      .get();
 
-    const results: any[] = [];
-
-    for (const user of usersSnap.docs) {
-      const ordersSnap = await adminDb
-        .collection("users")
-        .doc(user.id)
-        .collection("orders")
-        .where("vendorUid", "==", vendorUid)
-        .where("status", "in", ["PLACED", "PROCESSING"]) // ✅ FIXED
-        .get();
-
-      ordersSnap.forEach((doc) => {
-        results.push({
-          id: doc.id,
-          ...doc.data(),
-        });
-      });
-    }
+    const results = snapshot.docs.map((doc) => ({
+      id: doc.id,
+      ...doc.data(),
+    }));
 
     return res.json({
       ok: true,
@@ -63,50 +58,73 @@ export async function acceptVendorOrder(req: Request, res: Response) {
     if (!orderId || typeof orderId !== "string") {
       return res.status(400).json({ ok: false, message: "Invalid orderId" });
     }
+
     const snapshot = await adminDb
       .collectionGroup("orders")
       .where("orderId", "==", orderId)
       .get();
 
-    if (snapshot.empty) {
-      return res.status(404).json({
-        ok: false,
-        message: "Order not found",
-      });
+    if (snapshot.empty || snapshot.docs.length === 0) {
+      return res.status(404).json({ ok: false, message: "Order not found" });
     }
 
     const orderDoc = snapshot.docs[0];
-
     if (!orderDoc) {
-      return res.status(404).json({
-        ok: false,
-        message: "Order not found",
-      });
+      return res
+        .status(404)
+        .json({ ok: false, message: "Order document missing" });
     }
 
-    const orderRef = orderDoc.ref;
+    const orderData = orderDoc.data();
+    const buyerUid = orderData.buyerUid;
+    if (!buyerUid) {
+      return res.status(400).json({ ok: false, message: "buyerUid missing" });
+    }
 
-    await orderRef.update({
+    const vendorUid = orderData.vendorUid;
+    if (!vendorUid) {
+      return res.status(400).json({ ok: false, message: "vendorUid missing" });
+    }
+
+    // Fetch vendor's store name
+    const vendorDoc = await adminDb.collection("vendors").doc(vendorUid).get();
+    const vendorData = vendorDoc.data();
+    const vendorName = vendorData?.store?.storeName || vendorData?.name || "Vendor";
+
+    const updates = {
       status: "PROCESSING",
       updatedAt: Date.now(),
-    });
+    };
 
-    await sendOrderStatusNotification(
-      orderDoc.data().buyerUid,
-      orderId,
-      "PROCESSING",
+    // Update global collection
+    const globalOrderRef = orderDoc.ref;
+    // Update user's subcollection
+    const userOrderRef = adminDb
+      .collection("users")
+      .doc(buyerUid)
+      .collection("orders")
+      .doc(orderId);
+
+    await Promise.all([
+      globalOrderRef.update(updates),
+      userOrderRef.update(updates),
+    ]);
+
+    await sendOrderStatusNotification(buyerUid, orderId, "PROCESSING");
+
+    // Broadcast to all delivery boys
+    await sendToAllDeliveryBoys(
+      "📦 New Order Available!",
+      `A new order from ${vendorName} is ready for pickup. Grab it fast! 🚀`,
+      { orderId, vendorUid, status: "PROCESSING" }
     );
 
-    return res.json({
-      ok: true,
-      message: "Order accepted by vendor",
-    });
+    return res.json({ ok: true, message: "Order accepted by vendor" });
   } catch (err) {
     console.error(err);
-    return res.status(500).json({
-      ok: false,
-      message: "Failed to accept order",
-    });
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to accept order" });
   }
 }
 
@@ -255,8 +273,8 @@ export async function createProduct(req: Request, res: Response) {
 
     // Helper to strip surrounding quotes
     const strip = (val: any): string => {
-      if (typeof val !== 'string') return '';
-      return val.replace(/^"|"$/g, '');
+      if (typeof val !== "string") return "";
+      return val.replace(/^"|"$/g, "");
     };
 
     // String fields
@@ -291,11 +309,15 @@ export async function createProduct(req: Request, res: Response) {
     try {
       let rawBrands = strip(body.brandIds);
       if (rawBrands) brandIdsArray = JSON.parse(rawBrands);
-    } catch (e) { console.warn("Failed to parse brandIds", e); }
+    } catch (e) {
+      console.warn("Failed to parse brandIds", e);
+    }
     try {
       let rawModels = strip(body.modelIds);
       if (rawModels) modelIdsArray = JSON.parse(rawModels);
-    } catch (e) { console.warn("Failed to parse modelIds", e); }
+    } catch (e) {
+      console.warn("Failed to parse modelIds", e);
+    }
 
     // Upload images
     const imageUrls: string[] = [];
@@ -310,12 +332,17 @@ export async function createProduct(req: Request, res: Response) {
     // Get vendor phone ID
     const vendorDoc = await adminDb.collection("vendors").doc(uid).get();
     if (!vendorDoc.exists) {
-      return res.status(400).json({ ok: false, message: "Vendor profile not found" });
+      return res
+        .status(400)
+        .json({ ok: false, message: "Vendor profile not found" });
     }
     const vendorData = vendorDoc.data();
-    const vendorPhoneId = vendorData?.phoneId || vendorData?.vendor_phone || vendorData?.phone;
+    const vendorPhoneId =
+      vendorData?.phoneId || vendorData?.vendor_phone || vendorData?.phone;
     if (!vendorPhoneId) {
-      return res.status(400).json({ ok: false, message: "Vendor phone number missing" });
+      return res
+        .status(400)
+        .json({ ok: false, message: "Vendor phone number missing" });
     }
 
     const docRef = adminDb.collection("vendorProductsFlat").doc();
@@ -360,7 +387,9 @@ export async function createProduct(req: Request, res: Response) {
     return res.json({ ok: true, productId: docRef.id });
   } catch (error) {
     console.error("Create product error:", error);
-    return res.status(500).json({ ok: false, message: "Failed to create product" });
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to create product" });
   }
 }
 
@@ -463,40 +492,73 @@ export async function deleteProduct(req: Request, res: Response) {
 
 // Vendor: generate OTP for an assigned order
 export async function generateOrderOtp(req: Request, res: Response) {
-  const { orderId } = req.params;
+  let { orderId } = req.params;
+  if (Array.isArray(orderId)) orderId = orderId[0];
   const vendorUid = (req.user as any).uid;
+
+  if (!orderId)
+    return res.status(400).json({ ok: false, message: "orderId required" });
+
   try {
     const snapshot = await adminDb
       .collectionGroup("orders")
       .where("orderId", "==", orderId)
       .get();
-    if (snapshot.empty) {
+    if (snapshot.empty)
       return res.status(404).json({ ok: false, message: "Order not found" });
-    }
     const orderDoc = snapshot.docs[0];
-    // Add a safety check
     if (!orderDoc) {
-      return res.status(404).json({ ok: false, message: "Order document not found" });
+      return res
+        .status(404)
+        .json({ ok: false, message: "Order document missing" });
     }
     const orderData = orderDoc.data();
-    if (orderData.vendorUid !== vendorUid) {
+
+    if (orderData.vendorUid !== vendorUid)
       return res.status(403).json({ ok: false, message: "Not your order" });
-    }
-    if (orderData.status !== "ASSIGNED") {
-      return res.status(400).json({ ok: false, message: "Order not ready for OTP" });
-    }
-    const otp = generateOtp();
-    const expiry = Date.now() + 10 * 60 * 1000; // 10 minutes
-    await orderDoc.ref.update({
+    if (orderData.status !== "ASSIGNED")
+      return res
+        .status(400)
+        .json({ ok: false, message: "Order not ready for OTP" });
+
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const expiry = Date.now() + 10 * 60 * 1000;
+    const updates = {
       otp,
       otpExpiry: expiry,
       status: "OTP_READY",
       updatedAt: Date.now(),
-    });
+    };
+
+    // Update global
+    await orderDoc.ref.update(updates);
+    // Update user's subcollection
+    const buyerUid = orderData.buyerUid;
+    if (buyerUid) {
+      const userOrderRef = adminDb
+        .collection("users")
+        .doc(buyerUid)
+        .collection("orders")
+        .doc(orderId);
+      await userOrderRef.update(updates);
+    }
+
+    const deliveryBoyId = orderData.deliveryBoyId;
+    if (deliveryBoyId) {
+      await sendDeliveryBoyNotification(
+        deliveryBoyId,
+        "🔐 Order OTP Ready",
+        `OTP for order ${orderId} is ${otp}. Please share with the vendor.`,
+        { orderId, otp, status: "OTP_READY" },
+      );
+    }
+
     return res.json({ ok: true, otp });
   } catch (err) {
     console.error(err);
-    return res.status(500).json({ ok: false, message: "Failed to generate OTP" });
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to generate OTP" });
   }
 }
 
@@ -519,7 +581,9 @@ export async function verifyOrderOtp(req: Request, res: Response) {
     const orderDoc = snapshot.docs[0];
     // Add a safety check
     if (!orderDoc) {
-      return res.status(404).json({ ok: false, message: "Order document not found" });
+      return res
+        .status(404)
+        .json({ ok: false, message: "Order document not found" });
     }
     const orderData = orderDoc.data();
     if (orderData.vendorUid !== vendorUid) {
@@ -541,7 +605,10 @@ export async function verifyOrderOtp(req: Request, res: Response) {
       vendorCompleted: true,
       updatedAt: Date.now(),
     });
-    return res.json({ ok: true, message: "OTP verified, order out for delivery" });
+    return res.json({
+      ok: true,
+      message: "OTP verified, order out for delivery",
+    });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ ok: false, message: "Failed to verify OTP" });

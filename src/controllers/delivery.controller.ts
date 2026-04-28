@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 import { adminDb } from "../lib/firebaseAdmin.js";
-import { sendOrderStatusNotification } from "../services/notificationService.js";
+import { sendOrderStatusNotification, sendVendorNotification } from "../services/notificationService.js";
 
 // Get available orders (status PROCESSING and not assigned)
 export async function getAvailableOrders(req: Request, res: Response) {
@@ -60,66 +60,78 @@ export async function getDeliveryOrders(req: Request, res: Response) {
 // ✅ MARK DELIVERED
 export async function markDelivered(req: Request, res: Response) {
   try {
-    const { orderId } = req.params;
+    let { orderId } = req.params;
+    if (Array.isArray(orderId)) orderId = orderId[0];
+    const deliveryBoyId = (req.user as any)?.uid;
+
     if (!orderId || typeof orderId !== "string") {
       return res.status(400).json({ ok: false, message: "Invalid orderId" });
     }
+    if (!deliveryBoyId) {
+      return res.status(401).json({ ok: false, message: "Unauthorized" });
+    }
+
     const snapshot = await adminDb
       .collectionGroup("orders")
       .where("orderId", "==", orderId)
       .get();
 
     if (snapshot.empty) {
-      return res.status(404).json({
-        ok: false,
-        message: "Order not found",
-      });
+      return res.status(404).json({ ok: false, message: "Order not found" });
     }
 
     const orderDoc = snapshot.docs[0];
-
     if (!orderDoc) {
-      return res.status(404).json({
-        ok: false,
-        message: "Order not found",
-      });
+      return res.status(404).json({ ok: false, message: "Order document missing" });
     }
 
-    await orderDoc.ref.update({
-      status: "DELIVERED", // was "COMPLETED"
-      deliveredAt: Date.now(),
-      updatedAt: Date.now(),
-    });
     const orderData = orderDoc.data();
-    await sendOrderStatusNotification(orderData.buyerUid, orderId, "DELIVERED");
 
-    // inside markDelivered, after retrieving orderData:
+    // ✅ Check status BEFORE updating
     if (orderData.status !== "OUT_FOR_DELIVERY") {
-      return res
-        .status(400)
-        .json({ ok: false, message: "Order not out for delivery" });
+      return res.status(400).json({ ok: false, message: "Order not out for delivery" });
+    }
+    if (orderData.deliveryBoyId !== deliveryBoyId) {
+      return res.status(403).json({ ok: false, message: "Not assigned to you" });
     }
 
-    return res.json({
-      ok: true,
-      message: "Order delivered successfully",
-    });
+    const updates = {
+      status: "DELIVERED",
+      deliveryCompleted: true,
+      updatedAt: Date.now(),
+      deliveredAt: Date.now(),
+    };
+
+    // Update global order
+    await orderDoc.ref.update(updates);
+
+    // Update user's subcollection
+    const buyerUid = orderData.buyerUid;
+    if (buyerUid && typeof buyerUid === "string") {
+      const userOrderRef = adminDb.collection("users").doc(buyerUid).collection("orders").doc(orderId);
+      await userOrderRef.update(updates);
+    }
+
+    await sendOrderStatusNotification(buyerUid, orderId, "DELIVERED");
+
+    return res.json({ ok: true, message: "Order delivered successfully" });
   } catch (err) {
     console.error(err);
-    return res.status(500).json({
-      ok: false,
-      message: "Failed to mark delivered",
-    });
+    return res.status(500).json({ ok: false, message: "Failed to mark delivered" });
   }
 }
 
 // Claim an order (assign to this delivery boy)
 export async function claimOrder(req: Request, res: Response) {
-  const { orderId } = req.params;
-  const deliveryBoyId = (req.user as any).uid;
+  let { orderId } = req.params;
+  if (Array.isArray(orderId)) orderId = orderId[0];
+  const deliveryBoyId = (req.user as any)?.uid;
 
-  if (!orderId) {
-    return res.status(400).json({ ok: false, message: "orderId required" });
+  if (!orderId || typeof orderId !== "string") {
+    return res.status(400).json({ ok: false, message: "Invalid orderId" });
+  }
+  if (!deliveryBoyId) {
+    return res.status(401).json({ ok: false, message: "Unauthorized" });
   }
 
   try {
@@ -133,33 +145,45 @@ export async function claimOrder(req: Request, res: Response) {
     }
 
     const orderDoc = snapshot.docs[0];
-    // Add a safety check
     if (!orderDoc) {
-      return res
-        .status(404)
-        .json({ ok: false, message: "Order document not found" });
+      return res.status(404).json({ ok: false, message: "Order document missing" });
     }
-
     const orderData = orderDoc.data();
+    const buyerUid = orderData.buyerUid;
+
+    if (!buyerUid || typeof buyerUid !== "string") {
+      return res.status(400).json({ ok: false, message: "buyerUid missing" });
+    }
 
     if (orderData.status !== "PROCESSING" || orderData.deliveryBoyId) {
-      return res
-        .status(400)
-        .json({ ok: false, message: "Order cannot be claimed" });
+      return res.status(400).json({ ok: false, message: "Order cannot be claimed" });
     }
 
-    await orderDoc.ref.update({
+    const updates = {
       deliveryBoyId: deliveryBoyId,
       status: "ASSIGNED",
       updatedAt: Date.now(),
-    });
+    };
+
+    // Update global order
+    await orderDoc.ref.update(updates);
+
+    // Update user's subcollection order
+    const userOrderRef = adminDb.collection("users").doc(buyerUid).collection("orders").doc(orderId);
+    await userOrderRef.update(updates);
+
+    // ✅ Send notification to vendor
+    await sendVendorNotification(
+      orderData.vendorUid,
+      "🚚 Delivery Boy Assigned",
+      `A delivery boy has been assigned to order ${orderId}.`,
+      { orderId, status: "ASSIGNED" }
+    );
 
     return res.json({ ok: true, message: "Order claimed" });
   } catch (err) {
     console.error(err);
-    return res
-      .status(500)
-      .json({ ok: false, message: "Failed to claim order" });
+    return res.status(500).json({ ok: false, message: "Failed to claim order" });
   }
 }
 

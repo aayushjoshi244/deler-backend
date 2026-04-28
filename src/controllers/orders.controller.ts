@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { adminDb } from "../lib/firebaseAdmin.js";
+import { sendVendorNotification } from "../services/notificationService.js";
 
 const createOrderSchema = z.object({
   buyerName: z.string(),
@@ -36,7 +37,6 @@ const createOrderSchema = z.object({
 export async function createOrder(req: Request, res: Response) {
   try {
     const parsed = createOrderSchema.safeParse(req.body);
-
     if (!parsed.success) {
       return res.status(400).json({
         ok: false,
@@ -47,12 +47,15 @@ export async function createOrder(req: Request, res: Response) {
 
     const data = parsed.data;
 
-    // 🔥 Fetch vendor info
+    // Fetch vendor info
     const vendorSnap = await adminDb
       .collection("vendors")
       .doc(data.vendorUid)
       .get();
 
+    if (!vendorSnap.exists) {
+      return res.status(400).json({ ok: false, message: "Vendor not found" });
+    }
     const vendorData = vendorSnap.data();
 
     const orderRef = adminDb
@@ -63,7 +66,6 @@ export async function createOrder(req: Request, res: Response) {
 
     const now = Date.now();
 
-    // Order data common to both user-specific and global collections
     const orderData = {
       orderId: orderRef.id,
       buyerName: data.buyerName,
@@ -71,6 +73,7 @@ export async function createOrder(req: Request, res: Response) {
       buyerUid: data.buyerUid,
       vendorUid: data.vendorUid,
       vendorName: vendorData?.name || "",
+      vendorPhone: vendorData?.phone || vendorData?.vendor_phone || "",
       vendorAddress: vendorData?.address || {},
       address: data.address,
       items: data.items,
@@ -83,20 +86,27 @@ export async function createOrder(req: Request, res: Response) {
       updatedAt: now,
     };
 
-    // 1. Write to user's subcollection (existing)
+    // 1. Write to user's subcollection
     await orderRef.set(orderData);
 
-    // 2. Write to global orders collection (for delivery/vendor queries)
+    // 2. Write to global orders collection
     const globalOrderRef = adminDb.collection("orders").doc(orderRef.id);
     await globalOrderRef.set({
       ...orderData,
-      // Additional fields for delivery flow
       deliveryBoyId: null,
       otp: null,
       otpExpiry: null,
       vendorCompleted: false,
       deliveryCompleted: false,
     });
+
+    // ✅ Send push notification to vendor
+    await sendVendorNotification(
+      data.vendorUid,
+      `📦 New Order Received, ${vendorData?.name || "Vendor"}!`,
+      `An order worth ₹${data.total} has been placed. Grab it fast! 🚀`,
+      { orderId: orderRef.id, status: "PLACED" }
+    );
 
     return res.json({
       ok: true,
