@@ -51,6 +51,12 @@ export async function createOrder(req: Request, res: Response) {
     }
     const vendorData = vendorSnap.data();
 
+    // ✅ Get vendor's store address (pickup location)
+    const vendorAddressString =
+      vendorData?.store?.address ||
+      vendorData?.profile?.address ||
+      "";
+
     const orderRef = adminDb
       .collection("users")
       .doc(data.buyerUid)
@@ -67,11 +73,11 @@ export async function createOrder(req: Request, res: Response) {
       vendorUid: data.vendorUid,
       vendorName: vendorData?.name || "",
       vendorPhone: vendorData?.phone || vendorData?.vendor_phone || "",
-      vendorAddress: vendorData?.address || {},
-      address: data.address, // ✅ full address string
-      buildingName: data.buildingName || "", // ✅ new
-      landmark: data.landmark || "", // ✅ new
-      deliveryNotes: data.notes || "", // ✅ new (renamed for clarity)
+      vendorAddress: vendorAddressString,   // ✅ now a string (pickup address)
+      address: data.address,                // delivery address
+      buildingName: data.buildingName || "",
+      landmark: data.landmark || "",
+      deliveryNotes: data.notes || "",
       items: data.items,
       total: data.total,
       subtotal: data.subtotal,
@@ -101,7 +107,7 @@ export async function createOrder(req: Request, res: Response) {
       data.vendorUid,
       `📦 New Order Received, ${vendorData?.name || "Vendor"}!`,
       `An order worth ₹${data.total} has been placed. Grab it fast! 🚀`,
-      { orderId: orderRef.id, status: "PLACED" },
+      { orderId: orderRef.id, status: "PLACED" }
     );
 
     return res.json({
