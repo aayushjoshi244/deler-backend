@@ -159,12 +159,40 @@ export async function getVendorProfile(req: Request, res: Response) {
       return res.status(404).json({ ok: false, message: "Vendor not found" });
     }
     const data = doc.data();
-    return res.json({ ok: true, data });
+
+    // Flatten the document to match what Android expects
+    const profile = {
+      // Basic info
+      name: data?.name || null,
+      phone: data?.phone || data?.vendor_phone || null,
+      email: data?.email || null,
+      address: data?.profile?.address || data?.address || null,
+      photoUrl: data?.profile?.profileImageUrl || null,
+      profileCompleted: data?.profileCompleted || false,
+
+      // Bank details (nested under "bank")
+      bankHolder: data?.bank?.holder || null,
+      bankName: data?.bank?.bankName || null,
+      bankAccount: data?.bank?.accountNumber || null,
+      bankIfsc: data?.bank?.ifsc || null,
+      bankCompleted: data?.bankCompleted || false,
+
+      // GST details (nested under "gst")
+      gstin: data?.gst?.gstin || null,
+      gstLegalName: data?.gst?.legalName || null,
+      gstCompleted: data?.gstCompleted || false,
+
+      // Store details (nested under "store")
+      storeName: data?.store?.storeName || null,
+      storeCategory: data?.store?.category || null,
+      storeAddress: data?.store?.address || null,
+      storeCompleted: data?.storeCompleted || false,
+    };
+
+    return res.json({ ok: true, data: profile });
   } catch (error) {
     console.error("Get vendor profile error:", error);
-    return res
-      .status(500)
-      .json({ ok: false, message: "Failed to get profile" });
+    return res.status(500).json({ ok: false, message: "Failed to get profile" });
   }
 }
 
