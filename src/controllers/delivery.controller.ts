@@ -6,7 +6,7 @@ import { sendOrderStatusNotification, sendVendorNotification } from "../services
 export async function getAvailableOrders(req: Request, res: Response) {
   try {
     const snapshot = await adminDb
-      .collectionGroup("orders")
+      .collection("orders")  // ✅ global only
       .where("status", "==", "PROCESSING")
       .where("deliveryBoyId", "==", null)
       .get();
@@ -15,49 +15,33 @@ export async function getAvailableOrders(req: Request, res: Response) {
     return res.json({ ok: true, data: orders });
   } catch (err) {
     console.error(err);
-    return res
-      .status(500)
-      .json({ ok: false, message: "Failed to fetch available orders" });
+    return res.status(500).json({ ok: false, message: "Failed to fetch available orders" });
   }
 }
 
-// ✅ GET ASSIGNED, OTP_READY, and OUT_FOR_DELIVERY orders for a delivery boy
+// Get delivery orders for a delivery boy
 export async function getDeliveryOrders(req: Request, res: Response) {
   try {
     const deliveryBoyId = req.query.deliveryBoyId as string;
-
     if (!deliveryBoyId) {
-      return res.status(400).json({
-        ok: false,
-        message: "deliveryBoyId required",
-      });
+      return res.status(400).json({ ok: false, message: "deliveryBoyId required" });
     }
 
     const snapshot = await adminDb
-      .collectionGroup("orders")
+      .collection("orders")  // ✅ global only
       .where("deliveryBoyId", "==", deliveryBoyId)
       .where("status", "in", ["ASSIGNED", "OTP_READY", "OUT_FOR_DELIVERY"])
       .get();
 
-    const orders = snapshot.docs.map((doc) => ({
-      id: doc.id,
-      ...doc.data(),
-    }));
-
-    return res.json({
-      ok: true,
-      data: orders,
-    });
+    const orders = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+    return res.json({ ok: true, data: orders });
   } catch (err) {
     console.error(err);
-    return res.status(500).json({
-      ok: false,
-      message: "Failed to fetch delivery orders",
-    });
+    return res.status(500).json({ ok: false, message: "Failed to fetch delivery orders" });
   }
 }
 
-// ✅ MARK DELIVERED
+// Mark delivered – query by document ID
 export async function markDelivered(req: Request, res: Response) {
   try {
     let { orderId } = req.params;
@@ -71,23 +55,15 @@ export async function markDelivered(req: Request, res: Response) {
       return res.status(401).json({ ok: false, message: "Unauthorized" });
     }
 
-    const snapshot = await adminDb
-      .collectionGroup("orders")
-      .where("orderId", "==", orderId)
-      .get();
-
-    if (snapshot.empty) {
+    const orderDoc = await adminDb.collection("orders").doc(orderId).get();
+    if (!orderDoc.exists) {
       return res.status(404).json({ ok: false, message: "Order not found" });
     }
-
-    const orderDoc = snapshot.docs[0];
-    if (!orderDoc) {
-      return res.status(404).json({ ok: false, message: "Order document missing" });
+    const orderData = orderDoc.data();
+    if (!orderData) {
+      return res.status(404).json({ ok: false, message: "Order data missing" });
     }
 
-    const orderData = orderDoc.data();
-
-    // ✅ Check status BEFORE updating
     if (orderData.status !== "OUT_FOR_DELIVERY") {
       return res.status(400).json({ ok: false, message: "Order not out for delivery" });
     }
@@ -102,10 +78,8 @@ export async function markDelivered(req: Request, res: Response) {
       deliveredAt: Date.now(),
     };
 
-    // Update global order
     await orderDoc.ref.update(updates);
 
-    // Update user's subcollection
     const buyerUid = orderData.buyerUid;
     if (buyerUid && typeof buyerUid === "string") {
       const userOrderRef = adminDb.collection("users").doc(buyerUid).collection("orders").doc(orderId);
@@ -121,7 +95,7 @@ export async function markDelivered(req: Request, res: Response) {
   }
 }
 
-// Claim an order (assign to this delivery boy)
+// Claim order – query by document ID
 export async function claimOrder(req: Request, res: Response) {
   let { orderId } = req.params;
   if (Array.isArray(orderId)) orderId = orderId[0];
@@ -135,20 +109,14 @@ export async function claimOrder(req: Request, res: Response) {
   }
 
   try {
-    const snapshot = await adminDb
-      .collectionGroup("orders")
-      .where("orderId", "==", orderId)
-      .get();
-
-    if (snapshot.empty) {
+    const orderDoc = await adminDb.collection("orders").doc(orderId).get();
+    if (!orderDoc.exists) {
       return res.status(404).json({ ok: false, message: "Order not found" });
     }
-
-    const orderDoc = snapshot.docs[0];
-    if (!orderDoc) {
-      return res.status(404).json({ ok: false, message: "Order document missing" });
-    }
     const orderData = orderDoc.data();
+    if (!orderData) {
+      return res.status(404).json({ ok: false, message: "Order data missing" });
+    }
     const buyerUid = orderData.buyerUid;
 
     if (!buyerUid || typeof buyerUid !== "string") {
@@ -165,14 +133,11 @@ export async function claimOrder(req: Request, res: Response) {
       updatedAt: Date.now(),
     };
 
-    // Update global order
     await orderDoc.ref.update(updates);
 
-    // Update user's subcollection order
     const userOrderRef = adminDb.collection("users").doc(buyerUid).collection("orders").doc(orderId);
     await userOrderRef.update(updates);
 
-    // ✅ Send notification to vendor
     await sendVendorNotification(
       orderData.vendorUid,
       "🚚 Delivery Boy Assigned",
@@ -187,24 +152,21 @@ export async function claimOrder(req: Request, res: Response) {
   }
 }
 
+// Get all assigned orders for a delivery boy (simple list)
 export async function getAssignedOrders(req: Request, res: Response) {
   const deliveryBoyId = req.query.deliveryBoyId as string;
   if (!deliveryBoyId) {
-    return res
-      .status(400)
-      .json({ ok: false, message: "deliveryBoyId required" });
+    return res.status(400).json({ ok: false, message: "deliveryBoyId required" });
   }
   try {
     const snapshot = await adminDb
-      .collectionGroup("orders")
+      .collection("orders")
       .where("deliveryBoyId", "==", deliveryBoyId)
       .get();
     const orders = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
     return res.json({ ok: true, data: orders });
   } catch (err) {
     console.error(err);
-    return res
-      .status(500)
-      .json({ ok: false, message: "Failed to fetch assigned orders" });
+    return res.status(500).json({ ok: false, message: "Failed to fetch assigned orders" });
   }
 }
