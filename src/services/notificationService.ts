@@ -190,6 +190,7 @@ export async function sendToAllDeliveryBoys(
       };
       const response = await getMessaging().sendEachForMulticast(message);
       console.log(`Sent broadcast to ${response.successCount} delivery boys`);
+      console.log(`Found ${allTokens.length} total tokens for broadcast:`, allTokens);
       // optional: clean up invalid tokens from all delivery boys (more complex, maybe skip)
     }
   } catch (error) {
