@@ -7,30 +7,23 @@ const createOrderSchema = z.object({
   buyerName: z.string(),
   buyerPhone: z.string(),
   buyerUid: z.string(),
-
   vendorUid: z.string(),
-
-  address: z.object({
-    line1: z.string(),
-    city: z.string(),
-    state: z.string(),
-    pincode: z.string(),
-  }),
-
+  address: z.string(), // ✅ now a string
+  buildingName: z.string().optional(), // ✅ new
+  landmark: z.string().optional(), // ✅ new
+  notes: z.string().optional(), // ✅ new
   items: z.array(
     z.object({
       productId: z.string(),
       name: z.string(),
       qty: z.number(),
       unitPrice: z.number(),
-      image: z.string().optional(), // ✅ ADD THIS LINE
+      image: z.string().optional(),
     }),
   ),
-
   total: z.number(),
   subtotal: z.number(),
   tax: z.number(),
-
   paymentMethod: z.string(),
 });
 
@@ -75,7 +68,10 @@ export async function createOrder(req: Request, res: Response) {
       vendorName: vendorData?.name || "",
       vendorPhone: vendorData?.phone || vendorData?.vendor_phone || "",
       vendorAddress: vendorData?.address || {},
-      address: data.address,
+      address: data.address, // ✅ full address string
+      buildingName: data.buildingName || "", // ✅ new
+      landmark: data.landmark || "", // ✅ new
+      deliveryNotes: data.notes || "", // ✅ new (renamed for clarity)
       items: data.items,
       total: data.total,
       subtotal: data.subtotal,
@@ -105,7 +101,7 @@ export async function createOrder(req: Request, res: Response) {
       data.vendorUid,
       `📦 New Order Received, ${vendorData?.name || "Vendor"}!`,
       `An order worth ₹${data.total} has been placed. Grab it fast! 🚀`,
-      { orderId: orderRef.id, status: "PLACED" }
+      { orderId: orderRef.id, status: "PLACED" },
     );
 
     return res.json({
