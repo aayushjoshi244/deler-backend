@@ -145,6 +145,8 @@ export async function claimOrder(req: Request, res: Response) {
       { orderId, status: "ASSIGNED" }
     );
 
+    
+
     return res.json({ ok: true, message: "Order claimed" });
   } catch (err) {
     console.error(err);

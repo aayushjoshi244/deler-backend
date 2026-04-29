@@ -488,10 +488,20 @@ export async function updateProduct(req: Request, res: Response) {
           parseFloat(sellingPrice) * (1 + parseFloat(gstPercent) / 100),
       },
     };
+
+    // 1. Update vendorProductsFlat
     await adminDb
       .collection("vendorProductsFlat")
       .doc(productId)
       .update(updateData);
+
+    // 2. Also update publicProducts if the product already exists there (already approved)
+    const publicProductRef = adminDb.collection("publicProducts").doc(productId);
+    const publicSnap = await publicProductRef.get();
+    if (publicSnap.exists) {
+      await publicProductRef.update(updateData);
+    }
+
     return res.json({ ok: true });
   } catch (error) {
     console.error("Update product error:", error);
