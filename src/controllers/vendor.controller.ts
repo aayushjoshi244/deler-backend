@@ -517,14 +517,29 @@ export async function updateProduct(req: Request, res: Response) {
 }
 
 // DELETE /vendor/products/:productId
+// DELETE /vendor/products/:productId
 export async function deleteProduct(req: Request, res: Response) {
   try {
     const { productId } = req.params;
     if (!productId || typeof productId !== "string") {
       return res.status(400).json({ ok: false, message: "Invalid productId" });
     }
+
+    // 1. Delete from vendorProductsFlat
     await adminDb.collection("vendorProductsFlat").doc(productId).delete();
-    return res.json({ ok: true });
+
+    // 2. Also delete from publicProducts if it exists (already approved)
+    const publicProductRef = adminDb.collection("publicProducts").doc(productId);
+    const publicSnap = await publicProductRef.get();
+    if (publicSnap.exists) {
+      await publicProductRef.delete();
+    }
+
+    // Optional: Remove product images from Cloudinary to save storage
+    // (You would need to extract image URLs from the product document before deletion)
+    // For now, we just delete the Firestore documents.
+
+    return res.json({ ok: true, message: "Product deleted successfully" });
   } catch (error) {
     console.error("Delete product error:", error);
     return res
