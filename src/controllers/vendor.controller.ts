@@ -463,9 +463,15 @@ export async function updateProduct(req: Request, res: Response) {
     const brandIdsArray = JSON.parse(brandIds || "[]");
     const modelIdsArray = JSON.parse(modelIds || "[]");
 
+    // Calculate final price once
+    const sellingPriceNum = parseFloat(sellingPrice) || 0;
+    const gstPercentNum = parseFloat(gstPercent) || 0;
+    const finalPrice = sellingPriceNum * (1 + gstPercentNum / 100);
+
     const updateData = {
       productName: productName.trim(),
       updatedAt: Date.now(),
+      finalPrice,                                // ✅ top‑level price (used by Deler app)
       description: {
         images: finalImages,
         brandIds: brandIdsArray,
@@ -482,10 +488,9 @@ export async function updateProduct(req: Request, res: Response) {
       },
       pricing: {
         mrp: parseFloat(mrp) || 0,
-        sellingPrice: parseFloat(sellingPrice) || 0,
-        gstPercent: parseFloat(gstPercent) || 0,
-        finalPrice:
-          parseFloat(sellingPrice) * (1 + parseFloat(gstPercent) / 100),
+        sellingPrice: sellingPriceNum,
+        gstPercent: gstPercentNum,
+        finalPrice,                              // ✅ nested price
       },
     };
 
@@ -495,7 +500,7 @@ export async function updateProduct(req: Request, res: Response) {
       .doc(productId)
       .update(updateData);
 
-    // 2. Also update publicProducts if the product already exists there (already approved)
+    // 2. Also update publicProducts if it exists (already approved)
     const publicProductRef = adminDb.collection("publicProducts").doc(productId);
     const publicSnap = await publicProductRef.get();
     if (publicSnap.exists) {
