@@ -5,6 +5,7 @@ export async function sendOrderStatusNotification(
   buyerUid: string,
   orderId: string,
   status: string,
+  customBody?: string   
 ) {
   try {
     const tokensSnapshot = await adminDb
@@ -19,11 +20,12 @@ export async function sendOrderStatusNotification(
       return;
     }
 
+    // Use customBody if provided, otherwise fallback to default
+    const body = customBody || `Your order #${orderId.slice(-8)} is now ${status.toLowerCase()}.`;
+    const title = "Order Update";
+
     const message = {
-      notification: {
-        title: "Order Update",
-        body: `Your order #${orderId.slice(-8)} is now ${status.toLowerCase()}.`,
-      },
+      notification: { title, body },
       data: {
         orderId: orderId,
         status: status,

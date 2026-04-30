@@ -9,6 +9,7 @@ import multer from "multer";
 import { v2 as cloudinary } from "cloudinary";
 import fs from "fs";
 import { updateAddress } from "./address.controller.js";
+import { deleteImage, extractPublicIdFromUrl } from "../services/cloudinaryService.js";
 
 const upload = multer({ dest: "/tmp/uploads/" });
 
@@ -518,11 +519,29 @@ export async function updateProduct(req: Request, res: Response) {
 
 // DELETE /vendor/products/:productId
 // DELETE /vendor/products/:productId
+// DELETE /vendor/products/:productId
 export async function deleteProduct(req: Request, res: Response) {
   try {
     const { productId } = req.params;
     if (!productId || typeof productId !== "string") {
       return res.status(400).json({ ok: false, message: "Invalid productId" });
+    }
+
+    // Fetch the product from vendorProductsFlat to get image URLs
+    const productDoc = await adminDb.collection("vendorProductsFlat").doc(productId).get();
+    if (!productDoc.exists) {
+      return res.status(404).json({ ok: false, message: "Product not found" });
+    }
+    const productData = productDoc.data();
+    const imageUrls: string[] = productData?.description?.images || [];
+
+    // Delete each image from Cloudinary
+    for (const url of imageUrls) {
+      const publicId = extractPublicIdFromUrl(url);
+      if (publicId) {
+        await deleteImage(publicId);
+        console.log(`Deleted image ${publicId} from Cloudinary`);
+      }
     }
 
     // 1. Delete from vendorProductsFlat
@@ -532,12 +551,9 @@ export async function deleteProduct(req: Request, res: Response) {
     const publicProductRef = adminDb.collection("publicProducts").doc(productId);
     const publicSnap = await publicProductRef.get();
     if (publicSnap.exists) {
+      // Optionally also delete Cloudinary images from public product if they differ (usually same URLs)
       await publicProductRef.delete();
     }
-
-    // Optional: Remove product images from Cloudinary to save storage
-    // (You would need to extract image URLs from the product document before deletion)
-    // For now, we just delete the Firestore documents.
 
     return res.json({ ok: true, message: "Product deleted successfully" });
   } catch (error) {

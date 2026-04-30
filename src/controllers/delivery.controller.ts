@@ -1,12 +1,15 @@
 import type { Request, Response } from "express";
 import { adminDb } from "../lib/firebaseAdmin.js";
-import { sendOrderStatusNotification, sendVendorNotification } from "../services/notificationService.js";
+import {
+  sendOrderStatusNotification,
+  sendVendorNotification,
+} from "../services/notificationService.js";
 
 // Get available orders (status PROCESSING and not assigned)
 export async function getAvailableOrders(req: Request, res: Response) {
   try {
     const snapshot = await adminDb
-      .collection("orders")  // ✅ global only
+      .collection("orders") // ✅ global only
       .where("status", "==", "PROCESSING")
       .where("deliveryBoyId", "==", null)
       .get();
@@ -15,7 +18,9 @@ export async function getAvailableOrders(req: Request, res: Response) {
     return res.json({ ok: true, data: orders });
   } catch (err) {
     console.error(err);
-    return res.status(500).json({ ok: false, message: "Failed to fetch available orders" });
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to fetch available orders" });
   }
 }
 
@@ -24,11 +29,13 @@ export async function getDeliveryOrders(req: Request, res: Response) {
   try {
     const deliveryBoyId = req.query.deliveryBoyId as string;
     if (!deliveryBoyId) {
-      return res.status(400).json({ ok: false, message: "deliveryBoyId required" });
+      return res
+        .status(400)
+        .json({ ok: false, message: "deliveryBoyId required" });
     }
 
     const snapshot = await adminDb
-      .collection("orders")  // ✅ global only
+      .collection("orders") // ✅ global only
       .where("deliveryBoyId", "==", deliveryBoyId)
       .where("status", "in", ["ASSIGNED", "OTP_READY", "OUT_FOR_DELIVERY"])
       .get();
@@ -37,7 +44,9 @@ export async function getDeliveryOrders(req: Request, res: Response) {
     return res.json({ ok: true, data: orders });
   } catch (err) {
     console.error(err);
-    return res.status(500).json({ ok: false, message: "Failed to fetch delivery orders" });
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to fetch delivery orders" });
   }
 }
 
@@ -65,10 +74,14 @@ export async function markDelivered(req: Request, res: Response) {
     }
 
     if (orderData.status !== "OUT_FOR_DELIVERY") {
-      return res.status(400).json({ ok: false, message: "Order not out for delivery" });
+      return res
+        .status(400)
+        .json({ ok: false, message: "Order not out for delivery" });
     }
     if (orderData.deliveryBoyId !== deliveryBoyId) {
-      return res.status(403).json({ ok: false, message: "Not assigned to you" });
+      return res
+        .status(403)
+        .json({ ok: false, message: "Not assigned to you" });
     }
 
     const updates = {
@@ -82,7 +95,11 @@ export async function markDelivered(req: Request, res: Response) {
 
     const buyerUid = orderData.buyerUid;
     if (buyerUid && typeof buyerUid === "string") {
-      const userOrderRef = adminDb.collection("users").doc(buyerUid).collection("orders").doc(orderId);
+      const userOrderRef = adminDb
+        .collection("users")
+        .doc(buyerUid)
+        .collection("orders")
+        .doc(orderId);
       await userOrderRef.update(updates);
     }
 
@@ -91,7 +108,9 @@ export async function markDelivered(req: Request, res: Response) {
     return res.json({ ok: true, message: "Order delivered successfully" });
   } catch (err) {
     console.error(err);
-    return res.status(500).json({ ok: false, message: "Failed to mark delivered" });
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to mark delivered" });
   }
 }
 
@@ -124,7 +143,9 @@ export async function claimOrder(req: Request, res: Response) {
     }
 
     if (orderData.status !== "PROCESSING" || orderData.deliveryBoyId) {
-      return res.status(400).json({ ok: false, message: "Order cannot be claimed" });
+      return res
+        .status(400)
+        .json({ ok: false, message: "Order cannot be claimed" });
     }
 
     const updates = {
@@ -135,22 +156,34 @@ export async function claimOrder(req: Request, res: Response) {
 
     await orderDoc.ref.update(updates);
 
-    const userOrderRef = adminDb.collection("users").doc(buyerUid).collection("orders").doc(orderId);
+    const userOrderRef = adminDb
+      .collection("users")
+      .doc(buyerUid)
+      .collection("orders")
+      .doc(orderId);
     await userOrderRef.update(updates);
 
     await sendVendorNotification(
       orderData.vendorUid,
       "🚚 Delivery Boy Assigned",
       `A delivery boy has been assigned to order ${orderId}.`,
-      { orderId, status: "ASSIGNED" }
+      { orderId, status: "ASSIGNED" },
     );
 
-    
+    // Add this inside claimOrder after updating the order
+    await sendOrderStatusNotification(
+      buyerUid,
+      orderId,
+      "ASSIGNED",
+      "📦 Your Order is out for delivery. 🚚 A Delivery boy is assigned to your order.",
+    );
 
     return res.json({ ok: true, message: "Order claimed" });
   } catch (err) {
     console.error(err);
-    return res.status(500).json({ ok: false, message: "Failed to claim order" });
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to claim order" });
   }
 }
 
@@ -158,7 +191,9 @@ export async function claimOrder(req: Request, res: Response) {
 export async function getAssignedOrders(req: Request, res: Response) {
   const deliveryBoyId = req.query.deliveryBoyId as string;
   if (!deliveryBoyId) {
-    return res.status(400).json({ ok: false, message: "deliveryBoyId required" });
+    return res
+      .status(400)
+      .json({ ok: false, message: "deliveryBoyId required" });
   }
   try {
     const snapshot = await adminDb
@@ -169,6 +204,8 @@ export async function getAssignedOrders(req: Request, res: Response) {
     return res.json({ ok: true, data: orders });
   } catch (err) {
     console.error(err);
-    return res.status(500).json({ ok: false, message: "Failed to fetch assigned orders" });
+    return res
+      .status(500)
+      .json({ ok: false, message: "Failed to fetch assigned orders" });
   }
 }
