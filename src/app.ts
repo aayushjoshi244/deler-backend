@@ -11,6 +11,7 @@ import { deliveryRouter } from "./routes/delivery.routes.js";
 import { userRouter } from "./routes/user.routes.js";
 import { addressRouter } from "./routes/address.routes.js";
 import { bannerRouter } from "./routes/banner.routes.js";
+import adminRouter from "./routes/admin.routes.js";
 
 export const app = express();
 
@@ -40,6 +41,7 @@ app.get("/", (_req, res) => {
 });
 
 app.use("/health", healthRouter);
+app.use("/admin", adminRouter)
 app.use("/auth", authRouter);
 app.use("/admin/orders", adminOrdersRouter);
 app.use("/orders", ordersRouter);
