@@ -86,6 +86,8 @@ export async function createOrder(req: Request, res: Response) {
       paymentMethod: data.paymentMethod,
       createdAt: now,
       updatedAt: now,
+      paymentReleased: false,
+      paymentReleasedAt: null,
     };
 
     // 1. Write to user's subcollection
