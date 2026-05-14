@@ -141,13 +141,13 @@ export async function updateVendorProfile(req: Request, res: Response) {
     if (address !== undefined) updates["profile.address"] = address;
     if (photoUrl !== undefined) updates["profile.profileImageUrl"] = photoUrl;
     updates.updatedAt = Date.now();
+    // ✅ Mark the profile step as completed
+    updates.profileCompleted = true;
     await adminDb.collection("vendors").doc(uid).update(updates);
     return res.json({ ok: true });
   } catch (error) {
     console.error("Update vendor profile error:", error);
-    return res
-      .status(500)
-      .json({ ok: false, message: "Failed to update profile" });
+    return res.status(500).json({ ok: false, message: "Failed to update profile" });
   }
 }
 
